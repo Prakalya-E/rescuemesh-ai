@@ -15,6 +15,7 @@ from backend.app.roles import (
 from backend.app.security import pwd
 
 PASSWORD = "Test-pass-123"
+PASSWORD_HASH = pwd.hash(PASSWORD)  # hash once; bcrypt is deliberately slow
 
 REC = {
     "hazard": "flood",
@@ -46,7 +47,7 @@ def client():
             db.add(
                 User(
                     username=role,
-                    password_hash=pwd.hash(PASSWORD),
+                    password_hash=PASSWORD_HASH,
                     role=role
                 )
             )
