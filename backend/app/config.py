@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     USGS_LOOKBACK_HOURS: int = 24
     HTTP_TIMEOUT_SECONDS: int = 20
     FIRMS_MAP_KEY: str = ""
+    ALLOW_SELF_APPROVAL: bool = False   # False: a coordinator cannot decide a recommendation they created
+    LOGIN_MAX_FAILURES: int = 5         # failed logins per account within the window before 429
+    LOGIN_WINDOW_MINUTES: int = 15
 
     model_config = SettingsConfigDict(
         env_file=ROOT / ".env",

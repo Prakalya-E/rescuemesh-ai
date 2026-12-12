@@ -1,9 +1,12 @@
 
+import hashlib
+from datetime import datetime, timedelta, timezone
+
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordRequestForm
-from pydantic import BaseModel
-from sqlalchemy import select
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .config import settings
@@ -14,9 +17,28 @@ from .security import pwd, make_token, current_user, require_roles
 from .routers import hazards, geo, live, risk
 
 
-def audit(db: Session, user_id, event: str, detail: str = ""):
+def audit(db: Session, user_id, event: str, detail: str = "", commit: bool = True):
+    """Add an audit entry. Pass commit=False to save it in the SAME transaction as the action it records."""
     db.add(AuditLog(user_id=user_id, event=event, detail=detail))
-    db.commit()
+    if commit:
+        db.commit()
+
+
+_DUMMY_HASH = None
+
+
+def _dummy_hash() -> str:
+    """Hashed once, so unknown usernames cost the same time as wrong passwords."""
+    global _DUMMY_HASH
+    if _DUMMY_HASH is None:
+        _DUMMY_HASH = pwd.hash("not-a-real-password")
+    return _DUMMY_HASH
+
+
+def _username_tag(username: str) -> str:
+    """Short hash of the typed username: lets us count attempts without storing what was typed
+    (people sometimes type their password into the username box)."""
+    return hashlib.sha256(username.strip().lower().encode()).hexdigest()[:12]
 
 
 app = FastAPI(title="RescueMesh AI")
@@ -28,8 +50,8 @@ app.add_middleware(
         for o in settings.CORS_ORIGINS.split(",")
         if o.strip()
     ],
-    allow_methods=["*"],
-    allow_headers=["*"]
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"]
 )
 
 app.include_router(hazards.router)
@@ -48,6 +70,7 @@ class RecIn(BaseModel):
 
 class DecisionIn(BaseModel):
     approve: bool
+    reason: str | None = Field(default=None, max_length=1000)
 
 
 @app.get("/health")
@@ -60,12 +83,36 @@ def login(
     form: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(get_db)
 ):
+    tag = _username_tag(form.username)
+    window_start = datetime.now(timezone.utc) - timedelta(minutes=settings.LOGIN_WINDOW_MINUTES)
+    recent_failures = db.scalar(
+        select(func.count()).select_from(AuditLog).where(
+            AuditLog.event == "login_failed",
+            AuditLog.detail.like(f"user_tag={tag}%"),
+            AuditLog.at >= window_start,
+        )
+    )
+
+    if recent_failures >= settings.LOGIN_MAX_FAILURES:
+        audit(db, None, "login_blocked", f"user_tag={tag}")
+        raise HTTPException(
+            429,
+            "Too many failed logins. Try again later.",
+            headers={"Retry-After": str(settings.LOGIN_WINDOW_MINUTES * 60)},
+        )
+
     user = db.scalar(
         select(User).where(User.username == form.username)
     )
 
-    if not user or not pwd.verify(form.password, user.password_hash):
-        audit(db, None, "login_failed", form.username)
+    if user and user.is_active:
+        password_ok = pwd.verify(form.password, user.password_hash)
+    else:
+        pwd.verify(form.password, _dummy_hash())
+        password_ok = False
+
+    if not password_ok:
+        audit(db, None, "login_failed", f"user_tag={tag} length={len(form.username)}")
         raise HTTPException(401, "Wrong username or password")
 
     audit(db, user.id, "login")
@@ -98,10 +145,10 @@ def create_rec(
     )
 
     db.add(rec)
+    db.flush()
+    audit(db, user.id, "recommendation_created", f"id={rec.id}", commit=False)
     db.commit()
     db.refresh(rec)
-
-    audit(db, user.id, "recommendation_created", f"id={rec.id}")
 
     return rec
 
@@ -129,7 +176,7 @@ def decide(
     user: User = Depends(require_roles(COORDINATOR)),
     db: Session = Depends(get_db)
 ):
-    rec = db.get(Recommendation, rec_id)
+    rec = db.get(Recommendation, rec_id, with_for_update=True)
 
     if not rec:
         raise HTTPException(404, "Not found")
@@ -137,12 +184,19 @@ def decide(
     if rec.status != "pending":
         raise HTTPException(409, f"Already {rec.status}")
 
+    if rec.created_by == user.id and not settings.ALLOW_SELF_APPROVAL:
+        audit(db, user.id, "recommendation_self_decision_blocked", f"id={rec.id}")
+        raise HTTPException(
+            403, "A recommendation must be decided by a different coordinator than its creator"
+        )
+
     rec.status = "approved" if body.approve else "rejected"
     rec.decided_by = user.id
+    rec.decided_at = datetime.now(timezone.utc)
+    rec.decision_reason = body.reason
 
+    audit(db, user.id, f"recommendation_{rec.status}", f"id={rec.id}", commit=False)
     db.commit()
-
-    audit(db, user.id, f"recommendation_{rec.status}", f"id={rec.id}")
 
     return rec
 

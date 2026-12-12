@@ -16,6 +16,7 @@ from backend.app.security import pwd
 
 PASSWORD = "Test-pass-123"
 PASSWORD_HASH = pwd.hash(PASSWORD)  # hash once; bcrypt is deliberately slow
+SECOND_COORDINATOR = "coordinator2"
 
 REC = {
     "hazard": "flood",
@@ -51,6 +52,14 @@ def client():
                     role=role
                 )
             )
+        # A second coordinator: recommendations must be decided by someone other than their creator.
+        db.add(
+            User(
+                username=SECOND_COORDINATOR,
+                password_hash=PASSWORD_HASH,
+                role=COORDINATOR
+            )
+        )
         db.commit()
 
     def _db():
@@ -67,10 +76,10 @@ def client():
     app.dependency_overrides.clear()
 
 
-def auth(client, role):
+def auth(client, role, username=None):
     r = client.post(
         "/auth/login",
-        data={"username": role, "password": PASSWORD}
+        data={"username": username or role, "password": PASSWORD}
     )
 
     assert r.status_code == 200, r.text
@@ -93,9 +102,11 @@ def create_rec(client):
 
 
 def decide(client, rid, role, approve=True):
+    # Coordinators decide as the SECOND coordinator, because the creator cannot decide their own recommendation.
+    username = SECOND_COORDINATOR if role == COORDINATOR else None
     return client.post(
         f"/recommendations/{rid}/decision",
-        headers=auth(client, role),
+        headers=auth(client, role, username),
         json={"approve": approve}
     )
 

@@ -25,8 +25,8 @@ def current_user(token: str = Depends(oauth2), db: Session = Depends(get_db)) ->
     except (JWTError, KeyError, ValueError):
         raise HTTPException(401, "Invalid or expired token")
     user = db.get(User, uid)
-    if not user:
-        raise HTTPException(401, "User not found")
+    if not user or not user.is_active:
+        raise HTTPException(401, "User not found or disabled")
     return user
 
 

@@ -1,4 +1,5 @@
 """Authenticated API for ingested live observations."""
+import time
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query
@@ -52,16 +53,32 @@ def get_live_observations(
         ],
     }
 
+_USGS_CACHE: dict = {}
+_USGS_TTL_SECONDS = 60
+
+
+def _recent_earthquakes_cached(days: int, min_magnitude: float):
+    """One outbound USGS call per parameter set per minute, however many users ask."""
+    key = (fetch_recent_earthquakes, days, min_magnitude)
+    hit = _USGS_CACHE.get(key)
+    now = time.monotonic()
+    if hit and now - hit[0] < _USGS_TTL_SECONDS:
+        return hit[1]
+    records = fetch_recent_earthquakes(days=days, min_magnitude=min_magnitude)
+    _USGS_CACHE[key] = (now, records)
+    if len(_USGS_CACHE) > 50:
+        for old in sorted(_USGS_CACHE, key=lambda k: _USGS_CACHE[k][0])[:25]:
+            _USGS_CACHE.pop(old, None)
+    return records
+
+
 @router.get("/usgs-earthquakes")
 def get_recent_usgs_earthquakes(
     days: int = Query(default=7, ge=1, le=30),
     min_magnitude: float = Query(default=4.0, ge=0),
 ):
     """Fetch recent USGS earthquakes without storing them."""
-    records = fetch_recent_earthquakes(
-        days=days,
-        min_magnitude=min_magnitude,
-    )
+    records = _recent_earthquakes_cached(days, min_magnitude)
 
     return {
         "count": len(records),

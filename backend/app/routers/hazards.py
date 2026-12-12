@@ -1,6 +1,6 @@
 from pathlib import Path
 import pandas as pd
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from ..security import current_user
 
 OUT = Path(__file__).resolve().parents[3] / "data" / "processed" / "hazards"
@@ -30,7 +30,7 @@ def district(name: str):
 
 
 @router.get("/{hazard}")
-def by_hazard(hazard: str, state: str | None = None, level: str | None = None, limit: int = 100):
+def by_hazard(hazard: str, state: str | None = None, level: str | None = None, limit: int = Query(default=100, ge=1, le=500)):
     t = long_table()
     t = t[t.hazard == hazard]
     if t.empty:
