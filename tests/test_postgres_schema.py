@@ -122,3 +122,42 @@ def test_downgrade_and_upgrade_again(pg):
         with engine.begin() as c:
             c.execute(text("insert into recommendations (district, state, risk_level, action, hazard, status, created_by, "
                            "created_at) select 'd','s','high','a','flood','approved', id, now() from users limit 1"))
+
+
+def test_incident_report_and_image_constraints(pg):
+    engine, _ = pg
+    with engine.begin() as c:
+        uid = c.execute(text("select id from users where username='ok'")).scalar()
+        iid = c.execute(text("insert into incidents (title, hazard, status, created_by, created_at, description) "
+                             "values ('t','flood','open',:u, now(), '') returning id"), {"u": uid}).scalar()
+        c.execute(text("insert into image_assets (incident_id, uploaded_by, original_filename, stored_name, kind, "
+                       "content_type, size_bytes, sha256, created_at) values (:i,:u,'a.tif','s1.tif','tiff','image/tiff',10,'h1',now())"),
+                  {"i": iid, "u": uid})
+    bad_incidents = [
+        "insert into incidents (title, hazard, status, created_by, created_at, description) values ('t','meteor','open',{u}, now(), '')",
+        "insert into incidents (title, hazard, status, created_by, created_at, description) values ('t','flood','paused',{u}, now(), '')",
+        "insert into incidents (title, hazard, status, latitude, created_by, created_at, description) values ('t','flood','open',10,{u}, now(), '')",
+        "insert into incidents (title, hazard, status, latitude, longitude, created_by, created_at, description) values ('t','flood','open',95,10,{u}, now(), '')",
+    ]
+    for sql in bad_incidents:
+        with pytest.raises(IntegrityError):
+            with engine.begin() as c:
+                c.execute(text(sql.format(u=uid)))
+    for sql in (
+        "insert into image_assets (incident_id, uploaded_by, original_filename, stored_name, kind, content_type, size_bytes, sha256, created_at) values ({i},{u},'b.tif','s2.tif','tiff','image/tiff',10,'h1',now())",   # same hash, same incident
+        "insert into image_assets (incident_id, uploaded_by, original_filename, stored_name, kind, content_type, size_bytes, sha256, created_at) values ({i},{u},'b.tif','s3.tif','gif','image/gif',10,'h2',now())",      # unknown kind
+        "insert into image_assets (incident_id, uploaded_by, original_filename, stored_name, kind, content_type, size_bytes, sha256, created_at) values ({i},{u},'b.tif','s4.tif','tiff','image/tiff',0,'h3',now())",     # empty file
+        "insert into reports (incident_id, author_id, body, latitude, created_at) values ({i},{u},'x',10,now())",                                                                                                    # lone latitude
+        "insert into recommendations (district, state, risk_level, action, hazard, status, created_by, incident_id, created_at) values ('d','s','high','a','flood','pending',{u},999999,now())",                   # no such incident
+    ):
+        with pytest.raises(IntegrityError):
+            with engine.begin() as c:
+                c.execute(text(sql.format(i=iid, u=uid)))
+
+
+def test_full_downgrade_to_the_first_migration_and_back(pg):
+    _, url = pg
+    for target in ("e6050edd1fc9", "head"):
+        done = alembic(url, "downgrade" if target != "head" else "upgrade", target)
+        assert done.returncode == 0, done.stdout + done.stderr
+    assert alembic(url, "check").returncode == 0

@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     ALLOW_SELF_APPROVAL: bool = False   # False: a coordinator cannot decide a recommendation they created
     LOGIN_MAX_FAILURES: int = 5         # failed logins per account within the window before 429
     LOGIN_WINDOW_MINUTES: int = 15
+    UPLOAD_DIR: str = ""                # empty -> <project>/data/uploads (git-ignored)
+    MAX_UPLOAD_MB: int = 25
 
     model_config = SettingsConfigDict(
         env_file=ROOT / ".env",
@@ -47,6 +49,11 @@ class Settings(BaseSettings):
     @classmethod
     def _anchor_sqlite(cls, v: str) -> str:
         return absolutize_sqlite(v)
+
+    @field_validator("UPLOAD_DIR")
+    @classmethod
+    def _default_upload_dir(cls, v: str) -> str:
+        return v or str(ROOT / "data" / "uploads")
 
     @field_validator("SECRET_KEY")
     @classmethod

@@ -5,23 +5,17 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordRequestForm
-from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .config import settings
 from .database import get_db
-from .models import User, Recommendation, AuditLog
+from .audit import audit
+from .models import AuditLog, Incident, Recommendation, User
+from .schemas import AuditOut, DecisionIn, MeOut, PasswordChange, RecIn, RecommendationOut
 from .roles import COORDINATOR, AUDITOR
 from .security import pwd, make_token, current_user, require_roles
-from .routers import hazards, geo, live, risk
-
-
-def audit(db: Session, user_id, event: str, detail: str = "", commit: bool = True):
-    """Add an audit entry. Pass commit=False to save it in the SAME transaction as the action it records."""
-    db.add(AuditLog(user_id=user_id, event=event, detail=detail))
-    if commit:
-        db.commit()
+from .routers import hazards, geo, live, risk, users, incidents, images
 
 
 _DUMMY_HASH = None
@@ -58,19 +52,9 @@ app.include_router(hazards.router)
 app.include_router(geo.router)
 app.include_router(live.router)
 app.include_router(risk.router)
-
-
-class RecIn(BaseModel):
-    hazard: str = ""
-    district: str
-    state: str
-    risk_level: str
-    action: str
-
-
-class DecisionIn(BaseModel):
-    approve: bool
-    reason: str | None = Field(default=None, max_length=1000)
+app.include_router(users.router)
+app.include_router(incidents.router)
+app.include_router(images.router)
 
 
 @app.get("/health")
@@ -124,7 +108,21 @@ def login(
     }
 
 
-@app.get("/me")
+@app.post("/auth/change-password", status_code=204)
+def change_password(
+    body: PasswordChange,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db)
+):
+    if not pwd.verify(body.current_password, user.password_hash):
+        audit(db, user.id, "password_change_failed", "")
+        raise HTTPException(401, "Current password is wrong")
+    user.password_hash = pwd.hash(body.new_password)
+    audit(db, user.id, "password_changed", "", commit=False)
+    db.commit()
+
+
+@app.get("/me", response_model=MeOut)
 def me(user: User = Depends(current_user)):
     return {
         "id": user.id,
@@ -133,12 +131,15 @@ def me(user: User = Depends(current_user)):
     }
 
 
-@app.post("/recommendations")
+@app.post("/recommendations", response_model=RecommendationOut)
 def create_rec(
     body: RecIn,
     user: User = Depends(require_roles(COORDINATOR)),
     db: Session = Depends(get_db)
 ):
+    if body.incident_id is not None and not db.get(Incident, body.incident_id):
+        raise HTTPException(404, "Incident not found")
+
     rec = Recommendation(
         **body.model_dump(),
         created_by=user.id
@@ -153,7 +154,7 @@ def create_rec(
     return rec
 
 
-@app.get("/recommendations")
+@app.get("/recommendations", response_model=list[RecommendationOut])
 def list_recs(
     status: str | None = None,
     user: User = Depends(current_user),
@@ -169,7 +170,7 @@ def list_recs(
     return db.scalars(q).all()
 
 
-@app.post("/recommendations/{rec_id}/decision")
+@app.post("/recommendations/{rec_id}/decision", response_model=RecommendationOut)
 def decide(
     rec_id: int,
     body: DecisionIn,
@@ -201,7 +202,7 @@ def decide(
     return rec
 
 
-@app.get("/audit")
+@app.get("/audit", response_model=list[AuditOut])
 def get_audit(
     user: User = Depends(require_roles(COORDINATOR, AUDITOR)),
     db: Session = Depends(get_db)
