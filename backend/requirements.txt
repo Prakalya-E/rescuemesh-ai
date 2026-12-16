@@ -22,3 +22,8 @@ pyogrio==0.13.0
 pyproj==3.8.0
 networkx==3.7
 pytest==9.1.1
+# vision (radar water analysis)
+tifffile==2026.11.26
+imagecodecs==2026.11.11
+xgboost-cpu==3.4.1
+scikit-learn==1.10.0

@@ -71,6 +71,49 @@ def main() -> int:
     check("HTML disguised as an image refused", c.post(f"/incidents/{iid}/images", headers=hdr(c, "field1"), files={"file": ("x.png", b"<html></html>")}).status_code == 415)
     check("download returns the same bytes", c.get(f"/images/{up.json()['id']}/file", headers=hdr(c, "viewer1")).content == TIFF)
 
+    # vision: real tiny model, real TIFF, real API, stored as JSONB (skipped where the vision libraries are absent)
+    try:
+        import numpy as np
+        import tifffile
+        import xgboost  # noqa: F401
+        have_vision = True
+    except ImportError:
+        have_vision = False
+        print("skip - vision step (tifffile / xgboost not installed here)")
+    if have_vision:
+        from backend.app import vision_service
+        from ml.vision import pixel_classifier as pc
+        from ml.vision.sen1floods11 import masked_target
+
+        rng = np.random.default_rng(0)
+        label = np.zeros((64, 64), dtype=np.int16)
+        label[:, :21] = 1
+        chips = []
+        for _ in range(3):
+            vh = np.where(label == 1, -25.0, -12.0) + rng.normal(0, 2.0, label.shape)
+            chips.append((np.stack([vh + 6.0, vh]).astype(np.float32), label))
+        X, y = pc.sample_rows([pc.pixel_features(i) for i, _ in chips], [masked_target(i, l).ravel() for i, l in chips], per_chip=3000)
+        model = pc.make_model(3, 30)
+        model.fit(X, y)
+        model_dir = tempfile.mkdtemp(prefix="rescuemesh-e2e-model-")
+        pc.save_model(model, model_dir + "/m.json", {"name": "e2e-model", "hyperparameters": {"threshold": 0.4}})
+        settings.VISION_MODEL_PATH = model_dir + "/m.json"
+        vision_service._bundles.clear()
+        chip_path = model_dir + "/chip.tif"
+        tifffile.imwrite(chip_path, chips[0][0], extratags=[(33550, "d", 3, (8.98e-05, 8.98e-05, 0.0), True),
+                                                            (33922, "d", 6, (0, 0, 0, 93.0, 26.6, 0), True)])
+        with open(chip_path, "rb") as fh:
+            chip_bytes = fh.read()
+        img = c.post(f"/incidents/{iid}/images", headers=hdr(c, "field1"), files={"file": ("chip.tif", chip_bytes)})
+        check("radar chip uploaded", img.status_code == 201, img.text)
+        res = c.post(f"/images/{img.json()['id']}/analyze", headers=hdr(c, "field1"))
+        check("vision analysis succeeds on Postgres", res.status_code == 201, res.text)
+        body = res.json()
+        check("analysis records the model that produced it", body["model_name"] == "e2e-model" and len(body["model_sha256"]) == 64)
+        check("water fraction is plausible for the synthetic chip", abs(body["result"]["water_fraction_of_usable"] - 21 / 64) < 0.1)
+        check("viewer can read the analysis", c.get(f"/analyses/{body['id']}", headers=hdr(c, "viewer1")).json()["result"] == body["result"])
+        check("viewer cannot run an analysis", c.post(f"/images/{img.json()['id']}/analyze", headers=hdr(c, "viewer1")).status_code == 403)
+
     # human approval gate
     rec = c.post("/recommendations", headers=hdr(c, "coord1"), json={**REC, "incident_id": iid})
     check("coordinator creates a recommendation linked to the incident", rec.status_code == 200 and rec.json()["incident_id"] == iid, rec.text)

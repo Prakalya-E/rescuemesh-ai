@@ -180,3 +180,15 @@ class ImageOut(ORM):
     size_bytes: int
     sha256: str
     created_at: datetime
+
+
+class AnalysisOut(ORM):
+    id: int
+    image_id: int
+    created_by: int
+    model_name: str
+    model_sha256: str
+    decision_threshold: float
+    uncertain_margin: float
+    result: dict
+    created_at: datetime

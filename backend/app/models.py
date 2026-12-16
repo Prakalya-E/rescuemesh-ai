@@ -3,6 +3,8 @@ from sqlalchemy import (
     Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text,
     UniqueConstraint, func, true,
 )
+from sqlalchemy import JSON
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from .database import Base
 from .roles import ALL_ROLES
@@ -142,4 +144,20 @@ class ImageAsset(Base):
     content_type: Mapped[str] = mapped_column(String(50))
     size_bytes: Mapped[int] = mapped_column(Integer)
     sha256: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ImageAnalysis(Base):
+    """One run of the water model on one uploaded image. Kept so every figure shown can be traced to a model file."""
+
+    __tablename__ = "image_analyses"
+    __table_args__ = (Index("ix_image_analyses_image_created_at", "image_id", "created_at"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    image_id: Mapped[int] = mapped_column(ForeignKey("image_assets.id"))
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    model_name: Mapped[str] = mapped_column(String(100))
+    model_sha256: Mapped[str] = mapped_column(String(64))
+    decision_threshold: Mapped[float] = mapped_column(Float)
+    uncertain_margin: Mapped[float] = mapped_column(Float)
+    result: Mapped[dict] = mapped_column(JSON().with_variant(JSONB(), "postgresql"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

@@ -19,6 +19,19 @@ LIMITATIONS = (
 )
 
 
+# Bounding box of the 50 chips the model was trained and checked on (centres, from their GeoTIFF tags).
+TRAINING_REGION = {"lat": (25.7, 27.3), "lon": (92.4, 93.9)}
+
+
+def outside_training_region(geo, margin_deg: float = 0.5):
+    """True/False for 'chip centre is farther than margin_deg from the training region'; None if there is no georeference."""
+    if not geo or "centre_lon" not in geo or "centre_lat" not in geo:
+        return None
+    lat, lon = geo["centre_lat"], geo["centre_lon"]
+    (lat0, lat1), (lon0, lon1) = TRAINING_REGION["lat"], TRAINING_REGION["lon"]
+    return not (lat0 - margin_deg <= lat <= lat1 + margin_deg and lon0 - margin_deg <= lon <= lon1 + margin_deg)
+
+
 def validate_radar_chip(image, min_usable_fraction: float = 0.5) -> np.ndarray:
     """Return the chip as float32 (2, H, W) or raise ValueError saying why it cannot be analysed.
 

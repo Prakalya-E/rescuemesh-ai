@@ -52,18 +52,42 @@ def read_pair(image_path, label_path):
     bad = set(np.unique(label).tolist()) - {NO_DATA, 0, 1}
     if bad:
         raise ValueError(f"{label_path}: unexpected label values {sorted(bad)}")
-    geo = None
+    return image, label, _read_geo(image_path, image.shape[1], image.shape[2])
+
+
+def _read_geo(image_path, height: int, width: int):
+    """Pixel size, corner and centre from the GeoTIFF tags, or None if the file carries no georeference."""
+    import tifffile
+
     with tifffile.TiffFile(str(image_path)) as tf:
         tags = tf.pages[0].tags
         scale = tags.get(33550)   # ModelPixelScale
         tie = tags.get(33922)     # ModelTiepoint
-        if scale is not None and tie is not None:
-            # tag values must be read while the file is still open
-            dx, dy = float(scale.value[0]), float(scale.value[1])
-            lon0, lat0 = float(tie.value[3]), float(tie.value[4])
-            geo = {"pixel_deg": (dx, dy), "origin_lon": lon0, "origin_lat": lat0,
-                   "centre_lat": lat0 - dy * image.shape[1] / 2.0}
-    return image, label, geo
+        if scale is None or tie is None:
+            return None
+        # tag values must be read while the file is still open
+        dx, dy = float(scale.value[0]), float(scale.value[1])
+        lon0, lat0 = float(tie.value[3]), float(tie.value[4])
+    return {"pixel_deg": (dx, dy), "origin_lon": lon0, "origin_lat": lat0,
+            "centre_lat": lat0 - dy * height / 2.0, "centre_lon": lon0 + dx * width / 2.0}
+
+
+def read_chip(image_path):
+    """Read one radar chip without a label (the production path). Returns image (2,H,W) float32 and georeference or None.
+
+    Raises ValueError if the file is not a 2-band TIFF; the caller decides how to report it."""
+    import tifffile
+
+    try:
+        image = tifffile.imread(str(image_path))
+    except Exception as exc:                     # corrupt or unreadable TIFF
+        raise ValueError(f"could not read the TIFF: {type(exc).__name__}") from exc
+    if image.size == 0:                          # tifffile returns an empty array for some damaged files
+        raise ValueError("could not read the TIFF: the file is damaged or empty")
+    if image.ndim != 3 or image.shape[0] != len(BANDS):
+        raise ValueError(f"expected a {len(BANDS)}-band (VV, VH) TIFF, got array shape {tuple(image.shape)}")
+    image = image.astype(np.float32)
+    return image, _read_geo(image_path, image.shape[1], image.shape[2])
 
 
 def valid_mask(image: np.ndarray, label: np.ndarray | None = None) -> np.ndarray:

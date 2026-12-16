@@ -38,6 +38,8 @@ class Settings(BaseSettings):
     LOGIN_WINDOW_MINUTES: int = 15
     UPLOAD_DIR: str = ""                # empty -> <project>/data/uploads (git-ignored)
     MAX_UPLOAD_MB: int = 25
+    VISION_MODEL_PATH: str = ""         # empty -> <project>/models/vision/sen1floods11_pixel_xgb.json
+    VISION_UNCERTAIN_MARGIN: float = 0.25   # chosen on the validation chips (see reports/vision_pixel_classifier_*.json)
 
     model_config = SettingsConfigDict(
         env_file=ROOT / ".env",
@@ -49,6 +51,11 @@ class Settings(BaseSettings):
     @classmethod
     def _anchor_sqlite(cls, v: str) -> str:
         return absolutize_sqlite(v)
+
+    @field_validator("VISION_MODEL_PATH")
+    @classmethod
+    def _default_vision_model(cls, v: str) -> str:
+        return v or str(ROOT / "models" / "vision" / "sen1floods11_pixel_xgb.json")
 
     @field_validator("UPLOAD_DIR")
     @classmethod

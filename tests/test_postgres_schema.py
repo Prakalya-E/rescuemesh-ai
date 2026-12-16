@@ -161,3 +161,24 @@ def test_full_downgrade_to_the_first_migration_and_back(pg):
         done = alembic(url, "downgrade" if target != "head" else "upgrade", target)
         assert done.returncode == 0, done.stdout + done.stderr
     assert alembic(url, "check").returncode == 0
+
+
+def test_analysis_result_is_stored_as_queryable_jsonb(pg):
+    engine, _ = pg
+    with engine.begin() as c:
+        # own data: earlier tests may have emptied the tables (the full-downgrade test does)
+        uid = c.execute(text("insert into users (username, password_hash, role) values ('jsonb-user','h','viewer') returning id")).scalar()
+        iid = c.execute(text("insert into incidents (title, hazard, status, created_by, created_at, description) "
+                             "values ('t','flood','open',:u, now(), '') returning id"), {"u": uid}).scalar()
+        img = c.execute(text("insert into image_assets (incident_id, uploaded_by, original_filename, stored_name, kind, "
+                             "content_type, size_bytes, sha256, created_at) values (:i,:u,'a.tif','j1.tif','tiff','image/tiff',10,'hj',now()) returning id"),
+                        {"i": iid, "u": uid}).scalar()
+        c.execute(text("insert into image_analyses (image_id, created_by, model_name, model_sha256, decision_threshold, "
+                       "uncertain_margin, result, created_at) values (:i,:u,'m','abc',0.4,0.25, cast(:r as jsonb), now())"),
+                  {"i": img, "u": uid, "r": '{"water_area_km2": 1.5, "warnings": ["w"]}'})
+        got = c.execute(text("select result->>'water_area_km2', jsonb_typeof(result->'warnings') from image_analyses")).one()
+    assert got == ("1.5", "array")
+    with pytest.raises(IntegrityError):                              # an analysis must point at a real image
+        with engine.begin() as c:
+            c.execute(text("insert into image_analyses (image_id, created_by, model_name, model_sha256, decision_threshold, "
+                           "uncertain_margin, result, created_at) values (999999,:u,'m','abc',0.4,0.25,'{}',now())"), {"u": uid})

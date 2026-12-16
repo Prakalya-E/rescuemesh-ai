@@ -15,7 +15,7 @@ from .models import AuditLog, Incident, Recommendation, User
 from .schemas import AuditOut, DecisionIn, MeOut, PasswordChange, RecIn, RecommendationOut
 from .roles import COORDINATOR, AUDITOR
 from .security import pwd, make_token, current_user, require_roles
-from .routers import hazards, geo, live, risk, users, incidents, images
+from .routers import hazards, geo, live, risk, users, incidents, images, vision
 
 
 _DUMMY_HASH = None
@@ -55,6 +55,7 @@ app.include_router(risk.router)
 app.include_router(users.router)
 app.include_router(incidents.router)
 app.include_router(images.router)
+app.include_router(vision.router)
 
 
 @app.get("/health")
