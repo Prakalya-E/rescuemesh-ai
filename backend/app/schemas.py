@@ -1,5 +1,5 @@
 """Request and response shapes. Responses never include password hashes."""
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -192,3 +192,32 @@ class AnalysisOut(ORM):
     uncertain_margin: float
     result: dict
     created_at: datetime
+
+
+# ---- accessibility ----
+FacilityKind = Literal["hospital", "shelter", "fire_station", "police"]
+
+
+class BlockedArea(BaseModel):
+    """A closure reported by a person (for example a flooded stretch). The system never invents these."""
+    lat: float = Field(ge=6, le=38)
+    lon: float = Field(ge=67, le=98)
+    radius_km: float = Field(gt=0, le=25)
+    reason: str | None = Field(default=None, max_length=200)
+
+
+class AccessibilityIn(BaseModel):
+    lat: float = Field(ge=6, le=38)
+    lon: float = Field(ge=67, le=98)
+    kind: FacilityKind = "hospital"
+    k: int = Field(default=3, ge=1, le=10)
+    blocked: list[BlockedArea] = Field(default_factory=list, max_length=20)
+    alternatives: int = Field(default=0, ge=0, le=2)
+
+
+# ---- ML risk ----
+class MlFloodIn(BaseModel):
+    district: str = Field(min_length=1, max_length=100)
+    state: str | None = Field(default=None, max_length=100)
+    as_of: date | None = None
+

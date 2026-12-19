@@ -1,17 +1,9 @@
-"""FloodNet segmentation classes (Track 1). The mask encoding is confirmed against the real files in step 3.3."""
+"""Class definitions for the water labels this project actually has (Sen1Floods11, Sentinel-1 radar).
 
-FLOODNET_CLASSES = [
-    "background",
-    "building_flooded",
-    "building_non_flooded",
-    "road_flooded",
-    "road_non_flooded",
-    "water",
-    "tree",
-    "vehicle",
-    "pool",
-    "grass",
-]
+Label values in the label files: -1 no data (ignored in training and scoring), 0 not water, 1 water.
+These replace the earlier FloodNet class list, a dataset that was never downloaded.
+"""
+from ml.vision.sen1floods11 import CLASS_NAMES, NO_DATA, NUM_CLASSES  # noqa: F401  (re-exported)
 
-# Classes that mean "flood damage" for the area summary in /vision/analyze
-FLOODED_CLASSES = ("building_flooded", "road_flooded", "water")
+LABEL_MEANING = {NO_DATA: "no data (ignored)", 0: "not water", 1: "water"}
+WATER_CLASS = 1

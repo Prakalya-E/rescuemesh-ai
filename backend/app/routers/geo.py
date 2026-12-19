@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
+from ..schemas import AccessibilityIn
 from ..security import current_user
 from ..services import geo
 
@@ -21,3 +22,13 @@ def nearby(kind: str = "hospital", k: int = 5, district: str | None = None, stat
         except KeyError as e:
             raise HTTPException(404, str(e))
     return geo.nearby(lat, lon, kind, k=max(1, min(k, 20)), with_path=path)
+
+
+@router.post("/accessibility")
+def accessibility(body: AccessibilityIn):
+    """Nearest facilities by road, optionally with reported closures and alternative routes.
+
+    The first request in a new area builds the road network and can take a minute; later requests are fast.
+    """
+    return geo.nearby(body.lat, body.lon, body.kind, k=body.k,
+                      blocked=[a.model_dump() for a in body.blocked] or None, alternatives=body.alternatives)
